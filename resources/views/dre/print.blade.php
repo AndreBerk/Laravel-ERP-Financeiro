@@ -6,7 +6,7 @@
     @vite(['resources/css/app.css'])
     @php
         $fmt = fn($v) => number_format((float) $v, 2, ',', '.');
-        $pct = fn($v) => number_format((float) $v, 1, ',', '.') . '%';
+        $pct = fn($v) => $v === null ? '–' : number_format((float) $v, 1, ',', '.') . '%';
         $nomesMeses = ['', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
         $mesesCurtos = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     @endphp
@@ -40,7 +40,7 @@
     <header class="evitar-quebra border-b-2 border-slate-900 pb-2 mb-4 flex justify-between items-end">
         <div>
             <p class="text-[8px] font-bold uppercase tracking-widest text-slate-400">Regime de caixa &middot; extratos Bradesco + Itaú</p>
-            <h1 class="text-lg font-black text-slate-900 tracking-tight">Relatório de Fluxo de Caixa (DRE gerencial)</h1>
+            <h1 class="text-lg font-black text-slate-900 tracking-tight">DRE gerencial em cascata</h1>
             <p class="text-[10px] font-semibold text-slate-600">
                 @if($isAnual) Resumo anual comparativo, mês a mês @else Demonstrativo mensal @endif
             </p>
@@ -56,20 +56,20 @@
     @if($isAnual)
         @php
             $m12 = $mesesData[12];
+            $cascata = [];
+            foreach ($linhas as $k => [$num, $rotulo, $sinal, $explica, $grupo]) {
+                $prefixo = $sinal === '=' ? '= ' : "({$sinal}) ";
+                $destaque = in_array($k, ['resultadoOperacional', 'geracaoCaixa'], true);
+                $classe = $destaque ? 'bg-slate-800 text-white font-black' : ($grupo === null ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700');
+                $cascata[] = ["{$num}. {$prefixo}{$rotulo}", $k, $totais[$k], $classe, $destaque];
+            }
             $secoes = [
-                ['titulo' => 'Dinheiro novo e resultado (extratos bancários)', 'cabecalho' => 'bg-emerald-50 text-emerald-900 border-l-emerald-500', 'linhas' => [
-                    ['1. Dinheiro novo (entradas)', 'receitaCaixa', $totais['receitaCaixa'], 'text-emerald-800 font-bold', false],
-                    ['    Maquininha depositada', 'maquininhaNoBanco', $totais['maquininhaNoBanco'], 'text-slate-600', false],
-                    ['    PIX e outros', 'pixOutros', $totais['pixOutros'], 'text-slate-600', false],
-                    ['2. Despesas operacionais (−)', 'saidasBanco', $totais['saidasBanco'], 'text-rose-800', false],
-                    ['3. Resultado operacional', 'resultadoOperacional', $totais['resultadoOperacional'], 'bg-slate-800 text-white font-black', true],
-                ]],
-                ['titulo' => 'Destinação aos potes (não é despesa)', 'cabecalho' => 'bg-amber-50 text-amber-900 border-l-amber-500', 'linhas' => [
-                    ['    Lucro distribuído aos sócios', 'destLucro', $totais['destLucro'], 'text-slate-700', false],
+                ['titulo' => 'DRE em cascata', 'cabecalho' => 'bg-emerald-50 text-emerald-900 border-l-emerald-500', 'linhas' => $cascata],
+                ['titulo' => 'Destinações (detalhe da linha 10)', 'cabecalho' => 'bg-amber-50 text-amber-900 border-l-amber-500', 'linhas' => [
+                    ['    Pró-labore', 'destProLabore', $totais['destProLabore'], 'text-slate-700', false],
+                    ['    Distribuição de lucro', 'destLucro', $totais['destLucro'], 'text-slate-700', false],
                     ['    Reinvestimento no negócio', 'destReinvestimento', $totais['destReinvestimento'], 'text-slate-700', false],
                     ['    Reserva / investimento (líq.)', 'destInvestimento', $totais['destInvestimento'], 'text-slate-700', false],
-                    ['4. Total destinado (−)', 'totalDestinacoes', $totais['totalDestinacoes'], 'text-amber-900 font-bold', false],
-                    ['5. Resultado líquido de caixa', 'lucroLiquido', $totais['lucroLiquido'], 'bg-black text-white font-black', true],
                 ]],
                 ['titulo' => 'Maquininha (informativo)', 'cabecalho' => 'bg-violet-50 text-violet-900 border-l-violet-500', 'linhas' => [
                     ['Vendas no mês (bruto)', 'vendasBrutas', $totais['vendasBrutas'], 'text-slate-700', false],
@@ -102,10 +102,10 @@
         <!-- INDICADORES DO ANO -->
         <div class="evitar-quebra grid grid-cols-4 gap-2 mb-3">
             @foreach([
-                ['Dinheiro novo no ano', $totais['receitaCaixa'], 'border-emerald-500 text-emerald-800', 'entrou de fato nos bancos'],
-                ['Resultado operacional', $totais['resultadoOperacional'], 'border-sky-500 text-sky-800', 'margem ' . $pct($totais['margemOperacional'])],
-                ['Destinado aos potes', $totais['totalDestinacoes'], 'border-amber-500 text-amber-800', 'não é despesa'],
-                ['Maquininha a receber (líq.)', $m12['aReceberLiquido'], 'border-violet-500 text-violet-800', 'estimado em dezembro'],
+                ['Receita bruta no ano', $totais['receitaBruta'], 'border-emerald-500 text-emerald-800', 'entradas das vendas'],
+                ['Margem de contribuição', $totais['margemContribuicao'], 'border-indigo-500 text-indigo-800', $pct($totais['margemContribuicaoPct']) . ' da receita'],
+                ['Resultado operacional', $totais['resultadoOperacional'], 'border-sky-500 text-sky-800', $pct($totais['margemOperacionalPct']) . ' da receita'],
+                ['Geração de caixa', $totais['geracaoCaixa'], 'border-slate-700 text-slate-800', 'após R$ ' . $fmt($totais['destinacoes']) . ' em destinações'],
             ] as [$rot, $v, $tom, $sub])
                 <div class="border-l-4 {{ $tom }} bg-slate-50 rounded-r px-2.5 py-1.5">
                     <p class="text-[8px] font-bold uppercase">{{ $rot }}</p>
@@ -136,30 +136,23 @@
                 @endforeach
             </tbody>
         </table>
-        <p class="text-[8px] text-slate-500">Leitura em cascata: 1 − 2 = 3 (o que a loja gerou) e 3 − 4 = 5 (o que ficou livre depois de separar os potes). Margem líquida no ano: {{ $pct($totais['margemLucro']) }}.</p>
+        <p class="text-[8px] text-slate-500">Leitura em cascata: 1 − 2 = 3; 3 − 4 = 5 (margem de contribuição); 5 − 6 = 7 (lucro da operação); 7 + 8 = 9; 9 − 10 = 11 (quanto o caixa cresceu). Transferências entre suas contas ficam fora.</p>
 
     @else
         <!-- INDICADORES PRINCIPAIS -->
-        <div class="evitar-quebra grid grid-cols-3 gap-2 mb-2">
-            <div class="col-span-2 rounded bg-slate-900 text-white px-3 py-2 flex justify-between items-end">
-                <div>
-                    <p class="text-[8px] uppercase font-bold text-slate-400">Saldo total em conta (fim do mês)</p>
-                    <p class="text-lg font-black">R$ {{ $fmt($saldoFinalTotal) }}</p>
-                </div>
-                <p class="text-[8.5px] text-slate-300">Bradesco R$ {{ $fmt($saldoFinalBradesco) }} + Itaú R$ {{ $fmt($saldoFinalItau) }}</p>
+        <div class="evitar-quebra rounded bg-slate-900 text-white px-3 py-2 mb-2 flex justify-between items-end">
+            <div>
+                <p class="text-[8px] uppercase font-bold text-slate-400">Saldo total em conta (fim do mês)</p>
+                <p class="text-lg font-black">R$ {{ $fmt($saldoFinalTotal) }}</p>
             </div>
-            <div class="rounded border border-slate-300 px-3 py-2">
-                <p class="text-[8px] uppercase font-bold text-slate-500">Previsto total do mês</p>
-                <p class="text-base font-black text-sky-800">R$ {{ $fmt($previstoTotal) }}</p>
-                <p class="text-[7.5px] text-slate-500">dinheiro novo + a receber</p>
-            </div>
+            <p class="text-[8.5px] text-slate-300">Bradesco R$ {{ $fmt($saldoFinalBradesco) }} + Itaú R$ {{ $fmt($saldoFinalItau) }}</p>
         </div>
         <div class="evitar-quebra grid grid-cols-4 gap-2 mb-4">
             @foreach([
-                ['Dinheiro novo', $receitaCaixa, 'border-emerald-500 text-emerald-800', 'pingou na conta no mês'],
-                ['Resultado operacional', $resultadoOperacional, 'border-sky-500 text-sky-800', 'margem ' . $pct($margemOperacional)],
-                ['Destinado aos potes', $totalDestinacoes, 'border-amber-500 text-amber-800', 'não é despesa'],
-                ['Maquininha a receber', $aReceberLiquido, 'border-violet-500 text-violet-800', 'líquido estimado'],
+                ['Receita bruta', $receitaBruta, 'border-emerald-500 text-emerald-800', 'entradas das vendas'],
+                ['Margem de contribuição', $margemContribuicao, 'border-indigo-500 text-indigo-800', $pct($margemContribuicaoPct) . ' da receita'],
+                ['Resultado operacional', $resultadoOperacional, 'border-sky-500 text-sky-800', $pct($margemOperacionalPct) . ' da receita'],
+                ['Geração de caixa', $geracaoCaixa, 'border-slate-700 text-slate-800', 'quanto o caixa cresceu'],
             ] as [$rot, $v, $tom, $sub])
                 <div class="border-l-4 {{ $tom }} bg-slate-50 rounded-r px-2.5 py-1.5">
                     <p class="text-[8px] font-bold uppercase">{{ $rot }}</p>
@@ -169,51 +162,10 @@
             @endforeach
         </div>
 
-        <!-- DEMONSTRATIVO -->
+        <!-- DEMONSTRATIVO EM CASCATA -->
         <div class="border border-slate-300 rounded overflow-hidden mb-4">
-            <table class="w-full text-[11px] text-left">
-                <thead class="bg-slate-100 border-b border-slate-300">
-                    <tr><th class="px-4 py-1.5 font-bold uppercase text-[9px] text-slate-700">Demonstrativo de caixa: {{ $nomesMeses[$mes] }}/{{ $ano }}</th><th class="px-4 py-1.5 font-bold uppercase text-[9px] text-slate-700 text-right">Valores</th></tr>
-                </thead>
-                <tbody class="divide-y divide-slate-200">
-                    <tr class="bg-emerald-50">
-                        <td class="px-4 py-2 font-bold text-emerald-900 border-l-4 border-emerald-500">1. Dinheiro novo (Bradesco + Itaú)</td>
-                        <td class="px-4 py-2 font-bold text-emerald-900 text-right">R$ {{ $fmt($receitaCaixa) }}</td>
-                    </tr>
-                    <tr><td class="pl-8 pr-4 py-1 text-slate-600">Maquininha depositada</td><td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($maquininhaNoBanco) }}</td></tr>
-                    <tr><td class="pl-8 pr-4 py-1 text-slate-600">PIX e outras entradas</td><td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($pixOutros) }}</td></tr>
-
-                    <tr class="bg-rose-50">
-                        <td class="px-4 py-2 font-bold text-rose-900 border-l-4 border-rose-500">2. Despesas operacionais (por categoria)</td>
-                        <td class="px-4 py-2 font-bold text-rose-900 text-right">− R$ {{ $fmt($saidasBanco) }}</td>
-                    </tr>
-                    @forelse($categoriasDespesas as $despesa)
-                        <tr>
-                            <td class="pl-8 pr-4 py-1 text-slate-600">{{ $despesa->categoria_nome }}</td>
-                            <td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($despesa->total) }}</td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="2" class="pl-8 pr-4 py-1.5 text-slate-400 text-[9px] italic">Nenhuma despesa registrada.</td></tr>
-                    @endforelse
-
-                    <tr class="bg-slate-800 text-white">
-                        <td class="px-4 py-2 font-black">3. Resultado operacional (1 − 2) &middot; margem {{ $pct($margemOperacional) }}</td>
-                        <td class="px-4 py-2 font-black text-right">R$ {{ $fmt($resultadoOperacional) }}</td>
-                    </tr>
-                    <tr class="bg-amber-50">
-                        <td class="px-4 py-2 font-bold text-amber-900 border-l-4 border-amber-500">4. Destinação aos potes <span class="text-[8px] font-bold uppercase bg-amber-200 rounded px-1 ml-1">não é despesa</span></td>
-                        <td class="px-4 py-2 font-bold text-amber-900 text-right">− R$ {{ $fmt($totalDestinacoes) }}</td>
-                    </tr>
-                    <tr><td class="pl-8 pr-4 py-1 text-slate-600">Lucro distribuído aos sócios</td><td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($destLucro) }}</td></tr>
-                    <tr><td class="pl-8 pr-4 py-1 text-slate-600">Reinvestimento no negócio</td><td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($destReinvestimento) }}</td></tr>
-                    <tr><td class="pl-8 pr-4 py-1 text-slate-600">Reserva / investimento (aplicações − resgates)</td><td class="px-4 py-1 text-slate-600 text-right">R$ {{ $fmt($destInvestimento) }}</td></tr>
-
-                    <tr class="bg-black text-white">
-                        <td class="px-4 py-2.5 font-black">5. Resultado líquido de caixa (3 − 4) &middot; margem {{ $pct($margemLucro) }}</td>
-                        <td class="px-4 py-2.5 font-black text-sm text-right">R$ {{ $fmt($lucroLiquido) }}</td>
-                    </tr>
-                </tbody>
-            </table>
+            <div class="bg-slate-100 border-b border-slate-300 px-4 py-1.5 font-bold uppercase text-[9px] text-slate-700">DRE em cascata: {{ $nomesMeses[$mes] }}/{{ $ano }}</div>
+            @include('dre.partials.cascata', ['d' => $dados, 'linhas' => $linhas, 'anterior' => null, 'modo' => 'print'])
         </div>
 
         <!-- MAQUININHA -->
@@ -247,7 +199,7 @@
             @endforeach
         </div>
         @if($transferenciasInternas > 0)
-            <p class="mt-2 text-[8px] text-slate-500">R$ {{ $fmt($transferenciasInternas) }} em transferências internas / aplicações ficaram fora do DRE (não são receita nem despesa).</p>
+            <p class="mt-2 text-[8px] text-slate-500">R$ {{ $fmt($transferenciasInternas) }} em transferências entre contas (movimento neutro) ficaram fora do DRE: não são receita nem despesa.</p>
         @endif
     @endif
 

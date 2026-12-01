@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\GrupoDre;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -25,26 +26,102 @@ class Conciliacao extends Model
 
     // Categorias oficiais (o DRE lê exatamente estes textos)
     public const RESGATE = 'Resgate / investimento';
-    public const POTE_LUCRO = 'Lucro distribuído aos sócios';
+    public const POTE_LUCRO = 'Distribuição de lucro';
     public const POTE_REINVESTIMENTO = 'Reinvestimento no negócio';
     public const POTE_INVESTIMENTO = 'Reserva / investimento';
+    public const PRO_LABORE = 'Pró-labore';
+    public const TRANSFERENCIA = 'Transferência entre contas';
 
-    /** Opções do select por tipo, agrupadas (grupo => categorias). */
-    public const OPCOES = [
-        'entrada' => [
-            'Receitas' => ['PIX', 'Recebidos', 'Outras Receitas'],
-            'Potes' => [self::RESGATE],
-        ],
-        'saida' => [
-            'Operacional' => ['Despesas fixas', 'Despesas variáveis'],
-            'Potes' => [self::POTE_LUCRO, self::POTE_REINVESTIMENTO, self::POTE_INVESTIMENTO],
-            'Padrão' => ['Outras Despesas'],
-        ],
+    /**
+     * Catálogo das categorias escolhíveis: categoria => [grupo do DRE, tipos em que aparece].
+     * A categorização é 100% manual; a importação só grava um ponto de partida
+     * (PIX / Recebidos / Impostos / Despesas Bancárias / Outras Despesas).
+     */
+    public const CATEGORIAS = [
+        // Receita operacional
+        'PIX' => [GrupoDre::ReceitaOperacional, ['entrada']],
+        'Recebidos' => [GrupoDre::ReceitaOperacional, ['entrada']],
+        'Outras Receitas' => [GrupoDre::ReceitaOperacional, ['entrada']],
+        // Dedução da receita
+        'Impostos' => [GrupoDre::Deducao, ['saida']],
+        'Taxas de maquininha' => [GrupoDre::Deducao, ['saida']],
+        'Estornos e devoluções' => [GrupoDre::Deducao, ['saida']],
+        // Custo variável
+        'Despesas variáveis' => [GrupoDre::CustoVariavel, ['saida']],
+        'Compra de mercadoria' => [GrupoDre::CustoVariavel, ['saida']],
+        // Despesa fixa
+        'Despesas fixas' => [GrupoDre::DespesaFixa, ['saida']],
+        'Aluguel' => [GrupoDre::DespesaFixa, ['saida']],
+        'Despesas Bancárias' => [GrupoDre::DespesaFixa, ['saida']],
+        'Outras Despesas' => [GrupoDre::DespesaFixa, ['saida']],
+        // Resultado financeiro
+        'Rendimentos de aplicação' => [GrupoDre::ResultadoFinanceiro, ['entrada']],
+        'Juros e encargos' => [GrupoDre::ResultadoFinanceiro, ['saida']],
+        // Destinação / retirada
+        self::PRO_LABORE => [GrupoDre::Destinacao, ['saida']],
+        self::POTE_LUCRO => [GrupoDre::Destinacao, ['saida']],
+        self::POTE_REINVESTIMENTO => [GrupoDre::Destinacao, ['saida']],
+        self::POTE_INVESTIMENTO => [GrupoDre::Destinacao, ['saida']],
+        self::RESGATE => [GrupoDre::Destinacao, ['entrada']],
+        // Movimento neutro
+        self::TRANSFERENCIA => [GrupoDre::Neutro, ['entrada', 'saida']],
     ];
+
+    /** Nomes usados antes da padronização (dados já gravados) => grupo. */
+    public const LEGADO = [
+        'Lucro distribuído aos sócios' => GrupoDre::Destinacao,
+        'Distribuição de Lucros' => GrupoDre::Destinacao,
+        'Reinvestimento' => GrupoDre::Destinacao,
+        'Aporte Investimento' => GrupoDre::Destinacao,
+        'Resgate Investimento' => GrupoDre::Destinacao,
+        'Transferência entre Contas' => GrupoDre::Neutro,
+        'Transferência Interna' => GrupoDre::Neutro,
+        'Transferência Própria' => GrupoDre::Neutro,
+        'Aplicação' => GrupoDre::Neutro,
+        'Aplicação Financeira' => GrupoDre::Neutro,
+        'Resgate' => GrupoDre::Neutro,
+    ];
+
+    /** Grupo do DRE de uma categoria. Sem categoria conhecida: entrada = receita, saída = despesa fixa. */
+    public static function grupoDe(?string $categoria, string $tipo): GrupoDre
+    {
+        $c = trim((string) $categoria);
+        foreach (self::CATEGORIAS as $nome => [$grupo]) {
+            if (mb_strtolower($nome) === mb_strtolower($c)) {
+                return $grupo;
+            }
+        }
+        foreach (self::LEGADO as $nome => $grupo) {
+            if (mb_strtolower($nome) === mb_strtolower($c)) {
+                return $grupo;
+            }
+        }
+
+        return $tipo === 'entrada' ? GrupoDre::ReceitaOperacional : GrupoDre::DespesaFixa;
+    }
+
+    public function getGrupoDreAttribute(): GrupoDre
+    {
+        return self::grupoDe($this->categoria, (string) $this->tipo);
+    }
+
+    /** Opções do select para um tipo, agrupadas na ordem do DRE: rótulo do grupo => [categorias]. */
+    public static function opcoesAgrupadas(string $tipo): array
+    {
+        $grupos = [];
+        foreach (GrupoDre::cases() as $g) {
+            $cats = array_keys(array_filter(self::CATEGORIAS, fn ($def) => $def[0] === $g && in_array($tipo, $def[1], true)));
+            if ($cats !== []) {
+                $grupos[$g->rotulo()] = $cats;
+            }
+        }
+
+        return $grupos;
+    }
 
     public static function opcoesPlanas(string $tipo): array
     {
-        return array_merge(...array_values(self::OPCOES[$tipo] ?? [[]]));
+        return array_merge([], ...array_values(self::opcoesAgrupadas($tipo)));
     }
 
     /**

@@ -231,19 +231,21 @@
 
                         @if(!$isMaquininha && !$isRecebimento)
                             @php
-                                $grupos = \App\Models\Conciliacao::OPCOES[$transaction->tipo] ?? [];
+                                // Opções agrupadas pelo grupo do DRE (Receita, Dedução, Custo variável...): quem escolhe sabe como o valor entra no cálculo
+                                $grupos = \App\Models\Conciliacao::opcoesAgrupadas($transaction->tipo);
                                 $oficiais = \App\Models\Conciliacao::opcoesPlanas($transaction->tipo);
                                 $atual = (string) $transaction->categoria;
+                                $ehLegado = array_key_exists($atual, \App\Models\Conciliacao::LEGADO);
                             @endphp
                             <td class="px-6 py-3"
-                                x-data="categoriaLinha({{ $transaction->id }}, @js($atual), @js($grupos['Potes'] ?? []), {{ $transaction->categoria_manual ? 'true' : 'false' }})">
+                                x-data="categoriaLinha({{ $transaction->id }}, @js($atual), @js($transaction->tipo), {{ $transaction->categoria_manual ? 'true' : 'false' }})">
                                 <div class="flex items-center gap-2">
                                     <select x-model="valor" @change="salvar()" :disabled="salvando"
-                                            aria-label="Categoria do lançamento"
-                                            :class="ehPote ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-gray-300 bg-white text-gray-800'"
-                                            class="w-56 rounded-md py-1.5 pl-2.5 pr-8 text-xs font-medium shadow-sm transition focus:border-gray-500 focus:ring-2 focus:ring-gray-300 disabled:opacity-60">
+                                            aria-label="Categoria do lançamento" :aria-describedby="'grupo-{{ $transaction->id }}'"
+                                            :class="cor"
+                                            class="w-60 rounded-md py-1.5 pl-2.5 pr-8 text-xs font-medium shadow-sm transition focus:ring-2 focus:ring-gray-300 disabled:opacity-60">
                                         @if($atual !== '' && !in_array($atual, $oficiais, true))
-                                            <option value="{{ $atual }}" disabled>{{ $atual }} (automática)</option>
+                                            <option value="{{ $atual }}" disabled>{{ $atual }} ({{ $ehLegado ? 'nome antigo' : 'automática' }})</option>
                                         @endif
                                         @foreach($grupos as $grupo => $opcoes)
                                             <optgroup label="{{ $grupo }}">
@@ -259,6 +261,10 @@
                                         <span x-show="status === '' && manual" class="block h-1.5 w-1.5 rounded-full bg-gray-400" title="Categoria definida manualmente"></span>
                                     </span>
                                 </div>
+                                {{-- Como o valor entra no DRE, em uma linha --}}
+                                <p id="grupo-{{ $transaction->id }}" class="mt-1 max-w-[15rem] text-[11px] leading-snug text-gray-500">
+                                    <span class="font-semibold" x-text="grupo.rotulo"></span><span x-show="grupo.rotulo"> · </span><span x-text="grupo.descricao"></span>
+                                </p>
                             </td>
                         @endif
 
@@ -284,11 +290,30 @@
 
 @once
 <script>
+    // Categoria => grupo do DRE (rótulo, explicação e cor), para o select mostrar como o valor entra no cálculo
+    window.categoriaGrupos = @js(collect(\App\Models\Conciliacao::CATEGORIAS)->map(fn ($d) => $d[0])
+        ->merge(\App\Models\Conciliacao::LEGADO)
+        ->map(fn ($g) => ['chave' => $g->value, 'rotulo' => $g->rotulo(), 'descricao' => $g->descricao()]));
+    window.categoriaCores = {
+        receita_operacional: 'border-emerald-300 bg-emerald-50 text-emerald-900',
+        deducao: 'border-rose-300 bg-rose-50 text-rose-900',
+        custo_variavel: 'border-orange-300 bg-orange-50 text-orange-900',
+        despesa_fixa: 'border-gray-300 bg-white text-gray-800',
+        resultado_financeiro: 'border-sky-300 bg-sky-50 text-sky-900',
+        destinacao: 'border-amber-300 bg-amber-50 text-amber-900',
+        neutro: 'border-dashed border-slate-400 bg-slate-50 text-slate-700',
+    };
+
     // Select de categoria: salva via PATCH sem recarregar a página
     document.addEventListener('alpine:init', () => {
-        Alpine.data('categoriaLinha', (id, inicial, potes, manual) => ({
-            valor: inicial, salvo: inicial, potes, manual, salvando: false, status: '', timer: null,
-            get ehPote() { return this.potes.includes(this.valor); },
+        Alpine.data('categoriaLinha', (id, inicial, tipo, manual) => ({
+            valor: inicial, salvo: inicial, tipo, manual, salvando: false, status: '', timer: null,
+            // Sem categoria conhecida: entrada conta como receita e saída como despesa fixa (mesma regra do DRE)
+            get grupo() {
+                return window.categoriaGrupos[this.valor]
+                    ?? window.categoriaGrupos[this.tipo === 'entrada' ? 'Outras Receitas' : 'Outras Despesas'];
+            },
+            get cor() { return window.categoriaCores[this.grupo.chave] ?? window.categoriaCores.despesa_fixa; },
             async salvar() {
                 this.salvando = true; this.status = '';
                 try {

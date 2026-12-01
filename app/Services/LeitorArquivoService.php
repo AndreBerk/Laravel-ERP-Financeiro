@@ -18,6 +18,7 @@ class LeitorArquivoService
 
     /** Nomes antigos (antes da padronização) => pote. Mantidos para dados já gravados. */
     public const LEGADO_POTES = [
+        'Lucro distribuído aos sócios' => 'lucro', // nome oficial até dez/2026
         'Distribuição de Lucros' => 'lucro',
         'Reinvestimento' => 'reinvestimento',
         'Aporte Investimento' => 'investimento',

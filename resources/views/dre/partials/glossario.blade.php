@@ -3,38 +3,45 @@
     $modo = $modo ?? 'web';
     $itens = [
         [
-            'titulo' => 'Dinheiro novo',
-            'formula' => 'PIX + depósitos da maquininha que caíram no período',
-            'texto' => 'É o dinheiro que realmente "pingou" nas contas Bradesco e Itaú (regime de caixa). Vale o dia em que o dinheiro entrou, não o dia da venda: um depósito de hoje pode ser de uma venda parcelada de meses atrás. Não entram o saldo que já estava na conta nem transferências entre suas próprias contas.',
+            'titulo' => 'Receita bruta',
+            'formula' => 'PIX + depósitos da maquininha + outras receitas',
+            'texto' => 'Entradas das vendas que caíram nas contas no período (regime de caixa). Vale o dia em que o dinheiro entrou, não o dia da venda. Não entram saldo anterior, transferências entre suas contas, rendimentos nem resgates.',
             'cor' => 'emerald',
         ],
         [
+            'titulo' => 'Margem de contribuição',
+            'formula' => 'Receita líquida − custos variáveis',
+            'texto' => 'Quanto sobra das vendas, depois de impostos, taxas e mercadoria, para pagar as despesas fixas. Em % mostra quantos centavos de cada R$ 1 vendido ficam para o fixo e o lucro.',
+            'cor' => 'indigo',
+        ],
+        [
             'titulo' => 'Resultado operacional',
-            'formula' => 'Dinheiro novo − despesas da loja',
-            'texto' => 'O que a loja gerou depois de pagar os custos do dia a dia (aluguel, fornecedores, tarifas, impostos). É o termômetro da saúde do negócio antes de qualquer divisão de lucro. Positivo: a operação se paga e sobra. Negativo: saiu mais do que entrou.',
+            'formula' => 'Margem de contribuição − despesas fixas',
+            'texto' => 'O lucro (ou prejuízo) da operação da loja, antes de qualquer retirada. É o termômetro da saúde do negócio: positivo, a operação se paga e sobra.',
             'cor' => 'sky',
         ],
         [
-            'titulo' => 'Destinação aos potes',
-            'formula' => 'Lucro dos sócios + reinvestimento + reserva',
-            'texto' => 'Não é despesa da loja. Mostra para onde foi guardado o dinheiro que sobrou: retirada de lucro dos sócios, reinvestimento no negócio (estoque, melhorias) e reserva/aplicações (resgates abatem). Por isso aparece depois do resultado operacional.',
+            'titulo' => 'Destinações',
+            'formula' => 'Pró-labore + distribuição de lucro + reinvestimento + reservas',
+            'texto' => 'Não são despesas da loja: são decisões sobre o que fazer com o dinheiro gerado. Resgates de reserva abatem esta linha.',
             'cor' => 'amber',
         ],
         [
-            'titulo' => 'Maquininha a receber',
-            'formula' => 'Vendas no cartão − o que já foi depositado, menos a taxa média',
-            'texto' => 'Capital de giro "preso": vendas já feitas que ainda vão cair na conta (parcelas futuras do crédito, débito em D+1). É seu, mas ainda não está disponível. As taxas retidas são o custo de vender no cartão.',
-            'cor' => 'violet',
+            'titulo' => 'Geração líquida de caixa',
+            'formula' => 'Resultado antes da destinação − destinações',
+            'texto' => 'Quanto o caixa cresceu (ou diminuiu) no período. Bate com a variação do saldo somado das contas. Negativo: as destinações usaram dinheiro que já estava na conta.',
+            'cor' => 'slate',
         ],
         [
-            'titulo' => 'Resultado líquido de caixa',
-            'formula' => 'Resultado operacional − destinação aos potes',
-            'texto' => 'O que ficou livre em caixa depois de pagar as despesas e separar os potes. Negativo significa que os potes usaram dinheiro que já estava na conta.',
-            'cor' => 'slate',
+            'titulo' => 'Movimento neutro',
+            'formula' => 'Transferências entre suas próprias contas',
+            'texto' => 'Dinheiro que só mudou de conta. Fica fora do DRE (não é receita nem despesa), mas continua no fluxo de cada banco para o saldo bater com o extrato.',
+            'cor' => 'violet',
         ],
     ];
     $tons = [
         'emerald' => ['borda' => 'border-emerald-400', 'titulo' => 'text-emerald-800', 'fundo' => 'bg-emerald-50'],
+        'indigo' => ['borda' => 'border-indigo-400', 'titulo' => 'text-indigo-800', 'fundo' => 'bg-indigo-50'],
         'sky' => ['borda' => 'border-sky-400', 'titulo' => 'text-sky-800', 'fundo' => 'bg-sky-50'],
         'amber' => ['borda' => 'border-amber-400', 'titulo' => 'text-amber-800', 'fundo' => 'bg-amber-50'],
         'violet' => ['borda' => 'border-violet-400', 'titulo' => 'text-violet-800', 'fundo' => 'bg-violet-50'],
@@ -69,7 +76,7 @@
             <span class="text-xs font-semibold text-slate-500 group-open:hidden">Mostrar</span>
             <span class="text-xs font-semibold text-slate-500 hidden group-open:inline">Ocultar</span>
         </summary>
-        <div class="px-6 pb-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+        <div class="px-6 pb-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             @foreach($itens as $item)
                 <div class="rounded-xl border-t-4 {{ $tons[$item['cor']]['borda'] }} {{ $tons[$item['cor']]['fundo'] }} p-4">
                     <p class="text-sm font-bold {{ $tons[$item['cor']]['titulo'] }}">{{ $item['titulo'] }}</p>
