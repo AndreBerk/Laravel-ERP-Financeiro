@@ -83,7 +83,8 @@ class DreController extends Controller
             $bruto[$m] = $this->mesVazio();
         }
 
-        $linhas = Conciliacao::where('ano_referencia', $ano)
+        // doAno: cada lote só com as linhas do próprio mês (nada do início do mês seguinte)
+        $linhas = Conciliacao::doAno($ano)
             ->whereIn('origem', ['banco', 'maquininha_vendas', 'maquininha_recebidos'])
             ->selectRaw('mes_referencia as mes, origem, tipo, conta_instituicao as conta, categoria, SUM(valor) as total, SUM(valor_bruto) as bruto')
             ->groupBy('mes_referencia', 'origem', 'tipo', 'conta_instituicao', 'categoria')

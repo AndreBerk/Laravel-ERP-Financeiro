@@ -88,7 +88,20 @@ class ImportacaoController extends Controller
             'conta' => $instituicao,
             'mes' => $request->input('mes'),
             'ano' => $request->input('ano')
-        ])->with('status', "Sucesso! {$registrosProcessados} linhas importadas e auditadas.");
+        ])->with('status', "Sucesso! {$registrosProcessados} linhas importadas e auditadas." . $this->avisoForaDoMes($leitorService->foraDoMes));
+    }
+
+    /** Explica as linhas puladas por estarem fora do mês (o extrato seguinte as traz de novo). */
+    private function avisoForaDoMes(array $datas): string
+    {
+        if ($datas === []) {
+            return '';
+        }
+        $unicas = array_values(array_unique($datas));
+        $lista = implode(', ', array_slice($unicas, 0, 5)) . (count($unicas) > 5 ? '…' : '');
+
+        return ' ' . count($datas) . ' ' . (count($datas) === 1 ? 'linha ignorada' : 'linhas ignoradas')
+            . " por ser de outro mês ({$lista}): elas entram na importação do mês certo.";
     }
 
     public function destroy(Request $request)

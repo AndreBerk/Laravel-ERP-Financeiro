@@ -29,7 +29,7 @@ class DashboardTest extends TestCase
         $this->linha(['origem' => 'banco', 'tipo' => 'entrada', 'valor' => 3000, 'descricao' => 'PIX RECEBIDO', 'categoria' => 'PIX']);
         $this->linha(['origem' => 'banco', 'tipo' => 'saida', 'valor' => 800, 'descricao' => 'ALUGUEL', 'data_transacao' => '2026-11-10']);
         $this->linha(['origem' => 'banco', 'tipo' => 'entrada', 'valor' => 999, 'mes_referencia' => 10, 'data_transacao' => '2026-10-20']); // outro mês
-        $this->linha(['origem' => 'maquininha_vendas', 'tipo' => 'entrada', 'valor' => 4800, 'valor_bruto' => 5000, 'mes_referencia' => 9]);
+        $this->linha(['origem' => 'maquininha_vendas', 'tipo' => 'entrada', 'valor' => 4800, 'valor_bruto' => 5000, 'mes_referencia' => 9, 'data_transacao' => '2026-09-05']);
         $this->linha(['origem' => 'maquininha_recebidos', 'tipo' => 'entrada', 'valor' => 1950, 'valor_bruto' => 2000]);
 
         $r = $this->get(route('dashboard'))->assertOk();

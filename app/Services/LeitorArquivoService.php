@@ -43,8 +43,14 @@ class LeitorArquivoService
         return 'Outras Despesas';
     }
 
+    /** Datas (d/m/Y) de linhas ignoradas na última importação por estarem fora do mês escolhido. */
+    public array $foraDoMes = [];
+
     public function processar($caminhoArquivo, $origem, $instituicao, $mes, $ano)
     {
+        $this->foraDoMes = [];
+        [$inicioMes, $fimMes] = Conciliacao::limitesDoMes((int) $mes, (int) $ano);
+
         // 1. Detectar e forçar encoding para evitar problemas com acentuação
         $conteudo = file_get_contents($caminhoArquivo);
         $encoding = mb_detect_encoding($conteudo, ['UTF-8', 'ISO-8859-1', 'Windows-1252']);
@@ -207,6 +213,13 @@ class LeitorArquivoService
             try {
                 $dataTransacao = Carbon::createFromFormat('d/m/Y', $dataStr)->format('Y-m-d');
             } catch (\Exception $e) {
+                continue;
+            }
+
+            // Fora do mês escolhido (ex.: "Últimos Lançamentos" do Bradesco traz 01/12 no extrato de novembro):
+            // essas linhas vêm de novo no extrato do mês seguinte; importá-las aqui somaria o mês errado.
+            if ($dataTransacao < $inicioMes || $dataTransacao > $fimMes) {
+                $this->foraDoMes[] = $dataStr;
                 continue;
             }
 
