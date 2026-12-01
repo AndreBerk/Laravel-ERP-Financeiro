@@ -62,6 +62,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // ==========================================
     Route::get('/dre', [DreController::class, 'index'])->name('dre.index');
     Route::get('/dre/imprimir', [DreController::class, 'imprimir'])->name('dre.imprimir');
+    Route::post('/dre/recebivel', [DreController::class, 'salvarRecebivel'])->name('dre.recebivel.salvar');
+    Route::delete('/dre/recebivel', [DreController::class, 'excluirRecebivel'])->name('dre.recebivel.excluir');
+    Route::post('/dre/baixa-despesa', [DreController::class, 'salvarBaixaDespesa'])->name('dre.baixa.salvar');
+    Route::delete('/dre/baixa-despesa/{baixa}', [DreController::class, 'excluirBaixaDespesa'])->name('dre.baixa.excluir');
 
     /// ==========================================
     // CONFIGURAÇÕES, SALDOS E TAXAS

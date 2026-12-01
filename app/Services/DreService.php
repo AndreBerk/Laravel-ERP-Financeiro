@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Enums\GrupoDre;
+use App\Models\BaixaDespesa;
 use App\Models\Conciliacao;
 use App\Models\PoteDespesa;
 use App\Models\PoteFaturamento;
 use App\Models\PoteSaque;
 use App\Models\PrioridadeInvestimento;
+use App\Models\RecebivelMes;
 use App\Models\SaldoInicial;
 use Carbon\Carbon;
 
@@ -343,9 +345,12 @@ class DreService
      * Aquela tabela não tem campo "pago"; a baixa é deduzida do extrato: uma saída do banco no mesmo mês
      * com o mesmo valor quita a despesa. Cada saída quita no máximo UMA despesa (sem baixa duplicada).
      * Sem saída correspondente, a despesa segue pendente, inclusive a já vencida (conservador).
+     * Baixa manual (baixas_despesas, feita no painel) tem prioridade: quita a despesa pelo valor pago e reserva
+     * a saída do extrato de mesmo valor, se houver. Paga depois do último extrato e ainda sem saída lá,
+     * o valor continua saindo do caixa livre (o saldo importado ainda não o reflete).
      *
-     * A receber: parcelas da maquininha (vendas importadas) previstas para cair depois da data de corte
-     * e até o fim do mês. Débito D+1, PIX D+0, crédito: cada parcela a cada 30 dias. Valores líquidos.
+     * A receber: o valor real informado pelo usuário (tabela recebiveis_mes, copiado do portal da maquininha).
+     * Sem ele, cai no plano B: estimativa pelas vendas importadas (ver aReceberEstimado), sinalizada na tela.
      */
     public function projecaoCaixa(int $mes, int $ano, ?float $saldoAtual = null): array
     {
@@ -366,60 +371,78 @@ class DreService
             ->map(fn ($c) => ['id' => $c->id, 'valor' => (float) $c->valor, 'data' => Carbon::parse($c->data_transacao)->startOfDay()])
             ->values()->all();
         $usadas = [];
-
-        $pendentes = [];
-        $quitadas = [];
-        $despesas = PoteDespesa::where('mes', $mes)->where('ano', $ano)->orderBy('data_despesa')->orderBy('id')->get();
-        foreach ($despesas as $desp) {
-            $valor = (float) $desp->valor;
-            $vencimento = Carbon::parse($desp->data_despesa)->startOfDay();
-
-            $baixa = null; // a saída de mesmo valor mais próxima do vencimento, ainda não usada
+        // a saída de mesmo valor, ainda não usada, mais próxima da data; marca como usada (cada saída quita uma só despesa)
+        $consumirSaida = function (float $valor, Carbon $data) use ($saidas, &$usadas): ?Carbon {
+            $achou = null;
             foreach ($saidas as $i => $s) {
                 if (isset($usadas[$i]) || abs($s['valor'] - $valor) >= 0.005) {
                     continue;
                 }
-                if ($baixa === null || abs($s['data']->diffInDays($vencimento)) < abs($saidas[$baixa]['data']->diffInDays($vencimento))) {
-                    $baixa = $i;
+                if ($achou === null || abs($s['data']->diffInDays($data)) < abs($saidas[$achou]['data']->diffInDays($data))) {
+                    $achou = $i;
                 }
             }
+            if ($achou === null) {
+                return null;
+            }
+            $usadas[$achou] = true;
 
+            return $saidas[$achou]['data'];
+        };
+
+        $pendentes = [];
+        $quitadas = [];
+        $pagasForaDoExtrato = 0.0;
+        $despesas = PoteDespesa::where('mes', $mes)->where('ano', $ano)->orderBy('data_despesa')->orderBy('id')->get();
+        $manuais = BaixaDespesa::whereIn('pote_despesa_id', $despesas->pluck('id'))->get()->keyBy('pote_despesa_id');
+
+        // 1º) baixas manuais: têm prioridade. Se o pagamento já está no extrato, a saída dele fica reservada
+        //     e não quita outra despesa (sem baixa duplicada).
+        $noExtrato = [];
+        foreach ($manuais as $id => $b) {
+            $noExtrato[$id] = $consumirSaida((float) $b->valor_pago, Carbon::parse($b->data_pagamento)->startOfDay()) !== null;
+        }
+
+        // 2º) baixa automática (plano B) para as demais: saída do extrato com o mesmo valor
+        foreach ($despesas as $desp) {
+            $valor = (float) $desp->valor;
+            $vencimento = Carbon::parse($desp->data_despesa)->startOfDay();
             $item = [
                 'id' => $desp->id, 'descricao' => $desp->descricao, 'valor' => $valor,
                 'vencimento' => $vencimento->toDateString(), 'recorrencia' => $desp->recorrencia,
             ];
-            if ($baixa !== null) {
-                $usadas[$baixa] = true;
-                $quitadas[] = $item + ['pagoEm' => $saidas[$baixa]['data']->toDateString()];
+
+            if ($b = $manuais->get($desp->id)) {
+                $pagoEm = Carbon::parse($b->data_pagamento)->startOfDay();
+                // pago depois do último extrato e sem saída correspondente: o dinheiro ainda está no saldo, então ainda sai do caixa livre
+                $aguardandoExtrato = ! $noExtrato[$desp->id] && $pagoEm->gt($referencia);
+                if ($aguardandoExtrato) {
+                    $pagasForaDoExtrato += (float) $b->valor_pago;
+                }
+                $quitadas[] = $item + [
+                    'pagoEm' => $pagoEm->toDateString(), 'valorPago' => (float) $b->valor_pago,
+                    'baixa' => 'manual', 'baixaId' => $b->id, 'aguardandoExtrato' => $aguardandoExtrato,
+                ];
+            } elseif ($pagoEm = $consumirSaida($valor, $vencimento)) {
+                $quitadas[] = $item + [
+                    'pagoEm' => $pagoEm->toDateString(), 'valorPago' => $valor,
+                    'baixa' => 'extrato', 'baixaId' => null, 'aguardandoExtrato' => false,
+                ];
             } else {
                 $pendentes[] = $item + ['vencida' => $vencimento->lte($referencia)];
             }
         }
 
-        // --- A receber da maquininha até o fim do mês (parcelas de vendas de até 13 meses atrás) ---
-        $aReceber = 0.0;
-        $vendas = Conciliacao::where('origem', 'maquininha_vendas')
-            ->whereBetween('data_transacao', [$inicioMes->copy()->subMonths(13)->toDateString(), $fim])
-            ->get(['valor', 'data_transacao', 'descricao']);
-        foreach ($vendas as $v) {
-            $desc = mb_strtoupper((string) $v->descricao);
-            $parcelas = preg_match('/\((\d+)X\)/', $desc, $mt) ? max(1, (int) $mt[1]) : 1;
-            $venda = Carbon::parse($v->data_transacao)->startOfDay();
-            for ($k = 1; $k <= $parcelas; $k++) {
-                $cai = match (true) {
-                    str_contains($desc, 'PIX') => $venda->copy(),
-                    str_contains($desc, 'DEBITO') => $venda->copy()->addDay(),
-                    default => $venda->copy()->addDays(30 * $k),
-                };
-                if ($cai->gt($referencia) && $cai->lte($fimMes)) {
-                    $aReceber += (float) $v->valor / $parcelas;
-                }
-            }
-        }
+        // --- A receber até o fim do mês: o valor real informado (portal da maquininha) manda; a estimativa é o plano B ---
+        $aReceberEstimado = round($this->aReceberEstimado($inicioMes, $referencia, $fimMes, $fim), 2);
+        $informado = RecebivelMes::where('mes', $mes)->where('ano', $ano)->first();
+        $aReceber = $informado ? round((float) $informado->valor, 2) : $aReceberEstimado;
+        $informadoEm = $informado?->updated_at?->toDateString();
 
         $totalPendente = array_sum(array_column($pendentes, 'valor'));
         $fixasPendentes = array_sum(array_column(array_filter($pendentes, fn ($p) => $p['recorrencia'] === 'fixa'), 'valor'));
-        $caixaLivre = round($saldoAtual + $aReceber - $totalPendente, 2);
+        $pagasForaDoExtrato = round($pagasForaDoExtrato, 2);
+        $caixaLivre = round($saldoAtual + $aReceber - $totalPendente - $pagasForaDoExtrato, 2);
         $lucroLivre = max(0.0, $caixaLivre);
         // Percentuais direto sobre o total; o retido fica com a sobra do arredondamento, então os três somam 100% ao centavo
         $socios = round($lucroLivre * self::PCT_SOCIOS / 100, 2);
@@ -431,10 +454,16 @@ class DreService
             'mes' => $mes, 'ano' => $ano,
             'dataCorte' => $corte?->toDateString(),
             'saldoAtual' => round($saldoAtual, 2),
-            'aReceber' => round($aReceber, 2),
+            'aReceber' => $aReceber,
+            'aReceberFonte' => $informado ? 'informado' : 'estimado',
+            'aReceberEstimado' => $aReceberEstimado,
+            'aReceberInformadoEm' => $informadoEm,
+            // informado antes do último extrato importado: parte do valor pode já ter caído e estar no saldo
+            'aReceberDesatualizado' => $informado && $corte && $informadoEm && $corte->toDateString() > $informadoEm,
             'despesasPendentes' => round($totalPendente, 2),
             'fixasPendentes' => round($fixasPendentes, 2),
-            'despesasQuitadas' => round(array_sum(array_column($quitadas, 'valor')), 2),
+            'despesasQuitadas' => round(array_sum(array_column($quitadas, 'valorPago')), 2),
+            'pagasForaDoExtrato' => $pagasForaDoExtrato,   // baixas manuais pagas depois do último extrato: ainda saem do saldo
             'pendentes' => $pendentes,
             'quitadas' => $quitadas,
             'caixaLivre' => $caixaLivre,
@@ -449,6 +478,36 @@ class DreService
             'pctSocios' => self::PCT_SOCIOS,
             'pctReinvestimento' => self::PCT_REINVESTIMENTO,
         ];
+    }
+
+    /**
+     * Plano B do "a receber": parcelas das vendas importadas (até 13 meses atrás) previstas para cair
+     * depois da referência e até o fim do mês. PIX D+0, débito D+1, crédito: uma parcela a cada 30 dias.
+     * Sem o nº real de parcelas/antecipações da adquirente, tende a superestimar: por isso o valor informado manda.
+     */
+    private function aReceberEstimado(Carbon $inicioMes, Carbon $referencia, Carbon $fimMes, string $fim): float
+    {
+        $total = 0.0;
+        $vendas = Conciliacao::where('origem', 'maquininha_vendas')
+            ->whereBetween('data_transacao', [$inicioMes->copy()->subMonths(13)->toDateString(), $fim])
+            ->get(['valor', 'data_transacao', 'descricao']);
+        foreach ($vendas as $v) {
+            $desc = mb_strtoupper((string) $v->descricao);
+            $parcelas = preg_match('/\((\d+)X\)/', $desc, $mt) ? max(1, (int) $mt[1]) : 1;
+            $venda = Carbon::parse($v->data_transacao)->startOfDay();
+            for ($k = 1; $k <= $parcelas; $k++) {
+                $cai = match (true) {
+                    str_contains($desc, 'PIX') => $venda->copy(),
+                    str_contains($desc, 'DEBITO') => $venda->copy()->addDay(),
+                    default => $venda->copy()->addDays(30 * $k),
+                };
+                if ($cai->gt($referencia) && $cai->lte($fimMes)) {
+                    $total += (float) $v->valor / $parcelas;
+                }
+            }
+        }
+
+        return $total;
     }
 
     /**

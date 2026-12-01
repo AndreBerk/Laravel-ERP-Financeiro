@@ -2,8 +2,10 @@
 
 namespace Tests\Unit;
 
+use App\Models\BaixaDespesa;
 use App\Models\Conciliacao;
 use App\Models\PoteDespesa;
+use App\Models\RecebivelMes;
 use App\Models\SaldoInicial;
 use App\Services\DreService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -232,6 +234,152 @@ class DreServiceTest extends TestCase
         $this->assertEqualsWithDelta(1165, $p['sugestaoSocios'], 0.001);         // 25% de 4.660
         $this->assertEqualsWithDelta(699, $p['sugestaoReinvestimento'], 0.001);  // 15% de 4.660
         $this->assertEqualsWithDelta($p['caixaLivre'], $p['retidoCaixa'] + $p['sugestaoSocios'] + $p['sugestaoReinvestimento'], 0.001);
+    }
+
+    public function test_sem_valor_informado_usa_a_estimativa_e_sinaliza(): void
+    {
+        $this->cenarioDezembro();
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $this->assertSame('estimado', $p['aReceberFonte']);
+        $this->assertEqualsWithDelta(500, $p['aReceberEstimado'], 0.001);
+        $this->assertEqualsWithDelta($p['aReceberEstimado'], $p['aReceber'], 0.001);
+        $this->assertNull($p['aReceberInformadoEm']);
+        $this->assertFalse($p['aReceberDesatualizado']);
+    }
+
+    public function test_valor_informado_substitui_a_estimativa_e_recalcula_a_cascata(): void
+    {
+        $this->cenarioDezembro();   // estimativa daria 500 (puxaria parcelas que a adquirente não confirma)
+        RecebivelMes::create(['mes' => 12, 'ano' => 2026, 'valor' => 26327.88]);
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $this->assertSame('informado', $p['aReceberFonte']);
+        $this->assertEqualsWithDelta(26327.88, $p['aReceber'], 0.001);
+        $this->assertEqualsWithDelta(500, $p['aReceberEstimado'], 0.001);           // segue disponível só para comparação
+        $this->assertEqualsWithDelta(30487.88, $p['caixaLivre'], 0.001);            // 7.960 + 26.327,88 − 3.800
+        $this->assertSame('superavit', $p['situacao']);
+
+        // 60/25/15 sobre o novo caixa livre, fechando ao centavo
+        $this->assertEqualsWithDelta(7621.97, $p['sugestaoSocios'], 0.001);         // 25% = 7.621,97
+        $this->assertEqualsWithDelta(4573.18, $p['sugestaoReinvestimento'], 0.001); // 15% = 4.573,182
+        $this->assertEqualsWithDelta(18292.73, $p['retidoCaixa'], 0.001);           // sobra: 60% ≈ 18.292,728
+        $this->assertEqualsWithDelta(12195.15, $p['liberadoDestinacao'], 0.001);
+        $this->assertSame((int) round($p['caixaLivre'] * 100),
+            (int) round(($p['retidoCaixa'] + $p['sugestaoSocios'] + $p['sugestaoReinvestimento']) * 100));
+    }
+
+    public function test_valor_informado_menor_pode_virar_deficit(): void
+    {
+        $this->cenarioDezembro();
+        RecebivelMes::create(['mes' => 12, 'ano' => 2026, 'valor' => 0]);   // nada a receber, informado de propósito
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $this->assertSame('informado', $p['aReceberFonte']);
+        $this->assertEqualsWithDelta(0, $p['aReceber'], 0.001);
+        $this->assertEqualsWithDelta(4160, $p['caixaLivre'], 0.001);   // 7.960 − 3.800
+
+        $this->lanca('saida', 5000, 'Aluguel', 'bradesco', 12, '2026-12-08');   // saída sem despesa: saldo cai para 2.960
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+        $this->assertSame('deficit', $p['situacao']);
+        $this->assertEqualsWithDelta(840, $p['aporteNecessario'], 0.001);   // 3.800 − 2.960
+        $this->assertEqualsWithDelta(0, $p['retidoCaixa'] + $p['liberadoDestinacao'], 0.001);
+    }
+
+    public function test_valor_informado_vale_so_para_o_seu_mes(): void
+    {
+        $this->cenarioDezembro();
+        RecebivelMes::create(['mes' => 11, 'ano' => 2026, 'valor' => 99999]);
+        RecebivelMes::create(['mes' => 12, 'ano' => 2025, 'valor' => 88888]);
+
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+        $this->assertSame('estimado', $p['aReceberFonte']);
+        $this->assertEqualsWithDelta(500, $p['aReceber'], 0.001);
+    }
+
+    public function test_valor_informado_antes_do_ultimo_extrato_fica_marcado_como_desatualizado(): void
+    {
+        $this->cenarioDezembro();   // último extrato: 08/12
+        $r = RecebivelMes::create(['mes' => 12, 'ano' => 2026, 'valor' => 1000]);
+        $r->timestamps = false;
+        $r->forceFill(['updated_at' => '2026-12-02 10:00:00'])->save();
+
+        $this->assertTrue(app(DreService::class)->projecaoCaixa(12, 2026)['aReceberDesatualizado']);
+
+        $r->forceFill(['updated_at' => '2026-12-08 18:00:00'])->save();
+        $this->assertFalse(app(DreService::class)->projecaoCaixa(12, 2026)['aReceberDesatualizado']);
+    }
+
+    private function baixaManual(string $descricao, float $valorPago, string $data): void
+    {
+        $d = PoteDespesa::where('descricao', $descricao)->firstOrFail();
+        BaixaDespesa::create(['pote_despesa_id' => $d->id, 'data_pagamento' => $data, 'valor_pago' => $valorPago,
+            'mes_referencia' => $d->mes, 'ano_referencia' => $d->ano]);
+    }
+
+    private function quitada(array $p, string $descricao): ?array
+    {
+        return collect($p['quitadas'])->firstWhere('descricao', $descricao);
+    }
+
+    public function test_baixa_manual_com_juros_quita_e_reserva_a_saida_do_extrato(): void
+    {
+        $this->cenarioDezembro();
+        $this->lanca('saida', 312.50, 'Energia', 'bradesco', 12, '2026-12-04');   // Energia 300 paga com juros
+        $this->baixaManual('Energia', 312.50, '2026-12-04');
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $energia = $this->quitada($p, 'Energia');
+        $this->assertSame('manual', $energia['baixa']);
+        $this->assertSame('2026-12-04', $energia['pagoEm']);
+        $this->assertEqualsWithDelta(312.50, $energia['valorPago'], 0.001);
+        $this->assertFalse($energia['aguardandoExtrato']);                         // a saída já está no saldo
+        $this->assertEqualsWithDelta(3500, $p['despesasPendentes'], 0.001);        // Condomínio + Internet
+        $this->assertEqualsWithDelta(0, $p['pagasForaDoExtrato'], 0.001);
+        $this->assertEqualsWithDelta(4647.50, $p['caixaLivre'], 0.001);            // 7.647,50 + 500 − 3.500
+        $this->assertEqualsWithDelta($p['caixaLivre'], $p['retidoCaixa'] + $p['sugestaoSocios'] + $p['sugestaoReinvestimento'], 0.001);
+    }
+
+    public function test_baixa_manual_anula_a_automatica_e_nao_duplica_quitacao(): void
+    {
+        $this->cenarioDezembro();   // só existe UMA saída de 2.000 (05/12); sem baixa manual ela quita o Aluguel
+        $this->baixaManual('Condomínio', 2000, '2026-12-05');
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        // a saída de 2.000 passa a ser do Condomínio (manual tem prioridade) e não quita mais o Aluguel
+        $this->assertSame('manual', $this->quitada($p, 'Condomínio')['baixa']);
+        $this->assertNull($this->quitada($p, 'Aluguel'));
+        $this->assertContains('Aluguel', array_column($p['pendentes'], 'descricao'));
+        $this->assertCount(1, $p['quitadas']);
+        $this->assertEqualsWithDelta(3800, $p['despesasPendentes'], 0.001);        // Aluguel + Internet + Energia
+        $this->assertEqualsWithDelta(4660, $p['caixaLivre'], 0.001);               // nenhuma despesa some duas vezes
+    }
+
+    public function test_baixa_manual_sobre_despesa_ja_quitada_pelo_extrato_vale_a_manual(): void
+    {
+        $this->cenarioDezembro();
+        $this->baixaManual('Aluguel', 2000, '2026-12-05');
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $this->assertSame('manual', $this->quitada($p, 'Aluguel')['baixa']);
+        $this->assertCount(1, $p['quitadas']);                                     // continua uma quitação só
+        $this->assertEqualsWithDelta(3800, $p['despesasPendentes'], 0.001);
+        $this->assertEqualsWithDelta(4660, $p['caixaLivre'], 0.001);
+    }
+
+    public function test_baixa_manual_paga_depois_do_ultimo_extrato_ainda_sai_do_caixa_livre(): void
+    {
+        $this->cenarioDezembro();   // último extrato: 08/12
+        $this->baixaManual('Internet', 1550, '2026-12-10');
+        $p = app(DreService::class)->projecaoCaixa(12, 2026);
+
+        $internet = $this->quitada($p, 'Internet');
+        $this->assertSame('manual', $internet['baixa']);
+        $this->assertTrue($internet['aguardandoExtrato']);
+        $this->assertNotContains('Internet', array_column($p['pendentes'], 'descricao'));
+        $this->assertEqualsWithDelta(2300, $p['despesasPendentes'], 0.001);        // Condomínio + Energia
+        $this->assertEqualsWithDelta(1550, $p['pagasForaDoExtrato'], 0.001);
+        $this->assertEqualsWithDelta(4610, $p['caixaLivre'], 0.001);               // 7.960 + 500 − 2.300 − 1.550
     }
 
     public function test_trava_arredonda_sem_perder_centavos(): void
